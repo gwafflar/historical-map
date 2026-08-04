@@ -8,7 +8,7 @@ Deux jeux de données historiques superposables au choix de l'utilisateur.
 Site statique, aucune étape de build.
 Cloudflare Pages : build command vide, output directory `/`.
 
-**Avant de publier : déposer `og.png` (1200×630) à la racine.
+Avant de publier : déposer `og.png` (1200×630) à la racine.
 
 ## Données
 
@@ -30,5 +30,4 @@ historical-basemaps qui est elle-même sous GPL-3.0 et que le site transmet au
 navigateur du visiteur. Voir `LICENSE`.
 
 Si la couche historical-basemaps est retirée un jour, il ne reste que des
-sources permissives (CC BY 4.0 et domaine public) et le dépôt peut passer
-sous une licence de ton choix.
+sources permissives (CC BY 4.0 et domaine public) et le dépôt peut passer sous une autre licence.
