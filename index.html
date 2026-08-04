@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Carte historique — année par année</title>
+<meta name="description" content="Carte du monde interactive avec curseur temporel : visualisez les royaumes, empires et États du monde de 5000 av. J.-C. à 2024, à partir de deux jeux de données historiques.">
+<!-- Partage social. og:image DOIT etre une URL absolue en production. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Carte historique">
+<meta property="og:title" content="Carte historique — année par année">
+<meta property="og:description" content="Déplacez le curseur et regardez les royaumes, empires et États du monde se recomposer, de 5000 av. J.-C. à 2024.">
+<meta property="og:image" content="https://REMPLACER-PAR-TON-DOMAINE/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Carte du monde en 1900 avec la réglette chronologique du site.">
+<meta property="og:locale" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&family=IBM+Plex+Sans:wght@400;500&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+<style>
+  :root{
+    --ink:#0B1017; --ink2:#131A24; --ink3:#0D131B;
+    --rule:#243040; --rule-soft:#1A222C;
+    --bone:#E6E1D3; --dim:#7A879B; --dimmer:#4E5A6C;
+    --land:#33415A; --coast:#66799B;
+    --clio:#47B39C; --hb:#C98F4B;
+    --pad:clamp(12px,2.2vw,22px);
+    --sheet:820px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--ink);color:var(--bone);font-family:"IBM Plex Sans",system-ui,sans-serif;
+    display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+  button{font:inherit}
+
+  /* ---------- en-tete ---------- */
+  header{display:flex;align-items:center;gap:12px;padding:10px var(--pad);
+    border-bottom:1px solid var(--rule-soft);flex:0 0 auto}
+  .brand{min-width:0}
+  h1{font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:14px;letter-spacing:.14em;
+    text-transform:uppercase;margin:0;white-space:nowrap}
+  .tag{margin:3px 0 0;font-family:"IBM Plex Mono",monospace;font-size:9.5px;letter-spacing:.14em;
+    text-transform:uppercase;color:var(--dimmer);white-space:nowrap}
+  .hbtns{margin-left:auto;display:flex;gap:7px;flex:0 0 auto}
+  .hbtn{background:none;border:1px solid var(--rule);color:var(--dim);cursor:pointer;border-radius:2px;
+    font-family:"IBM Plex Mono",monospace;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
+    padding:7px 12px;transition:.18s;display:flex;align-items:center;gap:6px}
+  .hbtn:hover{border-color:var(--bone);color:var(--bone)}
+  .hbtn:focus-visible{outline:2px solid var(--bone);outline-offset:2px}
+  .hbtn .dot{width:7px;height:7px;border-radius:50%;background:var(--clio);display:none}
+  #btnLayers{display:none}
+
+  /* ---------- scene ---------- */
+  .stage{flex:1 1 auto;position:relative;min-height:0;display:flex}
+  #map{flex:1 1 auto;display:block;cursor:grab;touch-action:none}
+  #map:active{cursor:grabbing}
+  .sphere{fill:var(--ink3);stroke:var(--rule);stroke-width:.8}
+  .grat{fill:none;stroke:#18202B;stroke-width:.5}
+  .land{fill:var(--land);stroke:none}
+  .coast{fill:none;stroke:var(--coast);stroke-width:.45;stroke-opacity:.55;pointer-events:none}
+  .poly{stroke:#0B1017;stroke-width:.4;transition:opacity .12s}
+  .faded{opacity:.14}
+
+  /* ---------- panneau ---------- */
+  #scrim{position:fixed;inset:0;background:rgba(5,8,12,.6);opacity:0;pointer-events:none;
+    transition:opacity .25s;z-index:5}
+  #scrim.on{opacity:1;pointer-events:auto}
+  aside{width:250px;flex:0 0 auto;border-left:1px solid var(--rule-soft);background:var(--ink);
+    overflow-y:auto;display:flex;flex-direction:column;z-index:6}
+  .grip{display:none}
+  .block{padding:14px 0 14px 14px;border-bottom:1px solid var(--rule-soft)}
+  .block:last-child{border-bottom:0}
+  h2{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--dimmer);margin:0 0 10px;font-weight:400}
+
+  .layer{display:block;padding:7px 14px 7px 10px;margin-left:-12px;cursor:pointer;transition:.15s}
+  .layer:hover{background:#0F1620}
+  .layer input{position:absolute;opacity:0;width:0;height:0}
+  .layer .hd{display:flex;align-items:center;gap:8px}
+  .box{width:13px;height:13px;flex:0 0 auto;border:1px solid var(--dimmer);border-radius:2px;
+    display:grid;place-items:center;transition:.15s}
+  .box::after{content:"";width:7px;height:7px;transform:scale(0);transition:transform .15s}
+  .layer input:checked+.hd .box::after{transform:scale(1)}
+  .layer input:focus-visible+.hd .box{outline:2px solid var(--bone);outline-offset:2px}
+  .layer .nm{font-size:12.5px;font-weight:500}
+  .layer .meta{font-family:"IBM Plex Mono",monospace;font-size:9.5px;color:var(--dimmer);
+    line-height:1.45;margin:4px 0 0 21px;padding-right:6px}
+  .layer .res{color:var(--dim)}
+  #L-clio input:checked+.hd .box{border-color:var(--clio)}
+  #L-clio input:checked+.hd .box::after{background:var(--clio)}
+  #L-clio input:checked~.meta .res{color:var(--clio)}
+  #L-hb input:checked+.hd .box{border-color:var(--hb)}
+  #L-hb input:checked+.hd .box::after{background:var(--hb)}
+  #L-hb input:checked~.meta .res{color:var(--hb)}
+
+  .modes{display:flex;border:1px solid var(--rule);border-radius:2px;overflow:hidden;margin-right:14px}
+  .modes button{flex:1;background:none;border:0;color:var(--dim);cursor:pointer;
+    font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.08em;
+    text-transform:uppercase;padding:8px 6px;transition:.18s}
+  .modes button+button{border-left:1px solid var(--rule)}
+  .modes button[aria-pressed="true"]{background:var(--bone);color:#0B1017}
+  .modes button:focus-visible{outline:2px solid var(--bone);outline-offset:-2px}
+  .hint{font-size:10.5px;color:var(--dimmer);line-height:1.5;margin:8px 14px 0 0}
+
+  .row{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:12px}
+  .row:hover{color:#fff}
+  .chip{width:9px;height:9px;flex:0 0 auto;border-radius:1px}
+  .row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row em{margin-left:auto;padding-right:14px;font-family:"IBM Plex Mono",monospace;
+    font-size:10px;color:var(--dimmer);font-style:normal}
+  .empty{font-size:11.5px;color:var(--dimmer);line-height:1.5;padding-right:14px}
+
+  #tip{position:absolute;pointer-events:none;opacity:0;transition:opacity .12s;
+    background:rgba(11,16,23,.95);border:1px solid var(--rule);padding:7px 10px;
+    font-size:12px;max-width:230px;line-height:1.35;backdrop-filter:blur(3px);z-index:4}
+  #tip b{display:block;font-family:"Space Grotesk",sans-serif;font-weight:500;font-size:13px}
+  #tip i{font-style:normal;color:var(--dim);font-size:11px}
+  #tip .src{font-family:"IBM Plex Mono",monospace;font-size:9px;letter-spacing:.08em;
+    text-transform:uppercase;margin-top:3px;display:block}
+
+  /* ---------- pied ---------- */
+  footer{flex:0 0 auto;border-top:1px solid var(--rule-soft);background:var(--ink2);
+    padding:12px var(--pad) max(16px,env(safe-area-inset-bottom))}
+  .readout{display:flex;align-items:flex-end;gap:16px;margin-bottom:10px;flex-wrap:wrap}
+  .year{font-family:"IBM Plex Mono",monospace;font-size:clamp(28px,5.5vw,46px);line-height:.92;
+    letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .year small{font-size:.4em;letter-spacing:.1em;color:var(--dim);margin-left:.3em}
+  .source{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:var(--dim);line-height:1.55;padding-bottom:3px}
+  .source .c{color:var(--clio)}
+  .source .h{color:var(--hb)}
+  .play{margin-left:auto;background:none;border:1px solid var(--rule);color:var(--bone);
+    font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+    padding:8px 14px;cursor:pointer;transition:.18s;border-radius:2px}
+  .play:hover{border-color:var(--bone)}
+  .play:focus-visible{outline:2px solid var(--bone);outline-offset:2px}
+
+  .track{position:relative;height:46px;cursor:pointer;touch-action:none}
+  .track:focus-visible{outline:2px solid var(--bone);outline-offset:3px}
+  .ticks{position:absolute;inset:0 0 22px 0}
+  .tick{position:absolute;width:1px;transform:translateX(-.5px);transition:opacity .18s}
+  .tick.c{bottom:0;height:8px;background:var(--clio);opacity:.55}
+  .tick.h{bottom:0;height:17px;background:var(--hb);opacity:.75}
+  .tick.off{opacity:0}
+  .baseline{position:absolute;left:0;right:0;bottom:22px;height:1px;background:var(--rule)}
+  .head{position:absolute;bottom:14px;top:0;width:1px;background:var(--bone);transform:translateX(-.5px);pointer-events:none}
+  .head::after{content:"";position:absolute;bottom:-5px;left:-4px;width:9px;height:9px;
+    background:var(--bone);transform:rotate(45deg)}
+  .eras{position:absolute;left:0;right:0;bottom:0;height:20px;pointer-events:none}
+  .era{position:absolute;font-family:"IBM Plex Mono",monospace;font-size:9.5px;color:var(--dimmer);
+    letter-spacing:.05em;transform:translateX(-50%);white-space:nowrap}
+
+  /* ---------- a propos ---------- */
+  #about{position:fixed;inset:0;background:var(--ink);z-index:30;overflow-y:auto;
+    opacity:0;pointer-events:none;transition:opacity .22s}
+  #about.on{opacity:1;pointer-events:auto}
+  .abwrap{max-width:740px;margin:0 auto;padding:26px var(--pad) 90px}
+  .abtop{position:sticky;top:0;background:linear-gradient(var(--ink) 72%,transparent);
+    display:flex;align-items:center;padding:16px 0 20px;margin-bottom:6px;z-index:2}
+  .abtop h2{margin:0;font-family:"Space Grotesk",sans-serif;font-weight:700;font-size:15px;
+    letter-spacing:.14em;text-transform:uppercase;color:var(--bone)}
+  #about h3{font-family:"Space Grotesk",sans-serif;font-weight:500;font-size:17px;
+    margin:34px 0 10px;color:var(--bone)}
+  #about h4{font-family:"IBM Plex Mono",monospace;font-weight:400;font-size:11px;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--dim);margin:22px 0 6px}
+  #about p,#about li{font-size:14px;line-height:1.68;color:#C3C7CD}
+  #about p{margin:0 0 12px}
+  #about ul{margin:0 0 12px;padding-left:18px}
+  #about li{margin-bottom:6px}
+  #about a{color:var(--clio)}
+  #about strong{color:var(--bone);font-weight:500}
+  #about .lede{font-size:15.5px;color:var(--bone);line-height:1.6}
+  #about .card{border:1px solid var(--rule-soft);border-left:2px solid var(--rule);
+    padding:14px 16px;margin:0 0 14px;background:#0E141C}
+  #about .card.c{border-left-color:var(--clio)}
+  #about .card.h{border-left-color:var(--hb)}
+  #about .card h5{margin:0 0 6px;font-size:14px;font-family:"Space Grotesk",sans-serif;
+    font-weight:500;color:var(--bone)}
+  #about .card p{font-size:13px;margin:0 0 8px}
+  #about .card p:last-child{margin:0}
+  #about .kv{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--dimmer);line-height:1.7}
+  #about table{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:13px}
+  #about th,#about td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--rule-soft);
+    vertical-align:top;color:#C3C7CD}
+  #about th{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.08em;
+    text-transform:uppercase;color:var(--dimmer);font-weight:400}
+  .abfoot{margin-top:38px;padding-top:18px;border-top:1px solid var(--rule-soft);
+    font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--dimmer);line-height:1.9}
+
+  #boot{position:fixed;inset:0;display:grid;place-items:center;background:var(--ink);z-index:40;
+    font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--dim);letter-spacing:.1em;
+    text-align:center;padding:24px;line-height:1.8}
+
+  /* ---------- mobile ---------- */
+  @media (max-width:820px){
+    #btnLayers{display:flex}
+    .hbtn{padding:7px 9px;letter-spacing:.06em}
+    aside{position:fixed;left:0;right:0;bottom:0;width:auto;max-height:76vh;
+      border-left:0;border-top:1px solid var(--rule);
+      transform:translateY(101%);transition:transform .28s cubic-bezier(.3,.8,.3,1);
+      padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -18px 40px rgba(0,0,0,.5)}
+    aside.open{transform:none}
+    .grip{display:block;flex:0 0 auto;padding:10px 0 4px;text-align:center;cursor:pointer}
+    .grip::before{content:"";display:inline-block;width:38px;height:4px;border-radius:2px;background:var(--rule)}
+    .block{padding-left:var(--pad)}
+    .layer{margin-left:-10px}
+    .row em,.empty,.hint,.modes{padding-right:var(--pad);margin-right:0}
+    .modes{margin-right:var(--pad)}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div id="boot">CHARGEMENT DE LA CARTE…</div>
+
+<header>
+  <div class="brand">
+    <h1>Carte historique</h1>
+    <p class="tag">Année par année</p>
+  </div>
+  <div class="hbtns">
+    <button class="hbtn" id="btnLayers" aria-expanded="false" aria-controls="panel">Couches</button>
+    <button class="hbtn" id="btnAbout">À propos</button>
+  </div>
+</header>
+
+<div class="stage">
+  <svg id="map"></svg>
+  <div id="scrim"></div>
+  <aside id="panel">
+    <div class="grip" id="grip" role="button" tabindex="0" aria-label="Fermer le panneau"></div>
+
+    <div class="block">
+      <h2>Couches de données</h2>
+      <label class="layer" id="L-clio">
+        <input type="checkbox" id="cbClio" checked>
+        <span class="hd"><span class="box"></span><span class="nm">Cliopatria</span></span>
+        <span class="meta">
+          1 633 polités attestées · 508 années<br>
+          Seshat 2025 · CC BY 4.0<br>
+          <span class="res">résolution : année exacte</span>
+        </span>
+      </label>
+      <label class="layer" id="L-hb">
+        <input type="checkbox" id="cbHb">
+        <span class="hd"><span class="box"></span><span class="nm">historical-basemaps</span></span>
+        <span class="meta">
+          États + aires culturelles · 53 relevés<br>
+          Ourednik 2018– · GPL-3.0<br>
+          <span class="res">résolution : relevé le plus proche</span>
+        </span>
+      </label>
+    </div>
+
+    <div class="block">
+      <h2>Coloriage</h2>
+      <div class="modes" role="group" aria-label="Mode de coloriage">
+        <button id="mN" aria-pressed="false">Entités</button>
+        <button id="mS" aria-pressed="true">Rattachements</button>
+      </div>
+      <p class="hint" id="modeHint"></p>
+    </div>
+
+    <div class="block" style="flex:1 1 auto">
+      <h2>Entités à l'écran</h2>
+      <div id="rlist"></div>
+      <div class="empty" id="rempty" hidden></div>
+    </div>
+  </aside>
+  <div id="tip"></div>
+</div>
+
+<footer>
+  <div class="readout">
+    <div class="year" id="year">—</div>
+    <div class="source" id="source"></div>
+    <button class="play" id="play">Parcourir</button>
+  </div>
+  <div class="track" id="track" tabindex="0" role="slider" aria-label="Année"
+       aria-valuemin="-5000" aria-valuemax="2024" aria-valuenow="1279">
+    <div class="ticks" id="ticks"></div>
+    <div class="baseline"></div>
+    <div class="head" id="head"></div>
+    <div class="eras" id="eras"></div>
+  </div>
+</footer>
+
+<!-- ============ A PROPOS ============ -->
+<div id="about" role="dialog" aria-modal="true" aria-label="Méthodologie et sources">
+ <div class="abwrap">
+  <div class="abtop">
+    <h2>Méthodologie &amp; sources</h2>
+    <button class="hbtn" id="btnClose" style="margin-left:auto">Fermer</button>
+  </div>
+
+  <p class="lede">Cette carte affiche les entités politiques du monde à une date donnée, à partir de
+  deux jeux de données historiques indépendants que vous pouvez activer séparément. Elle ne prétend
+  pas dire la vérité sur les frontières du passé — elle rend visibles deux tentatives de la
+  reconstituer, avec leurs désaccords.</p>
+
+  <h3>Les deux couches</h3>
+
+  <div class="card c">
+    <h5>Cliopatria — polités attestées</h5>
+    <p>Publié en 2025 dans <em>Scientific Data</em> par le <strong>Seshat Global History
+    Databank</strong>. Plus de 1 600 entités politiques de 3400 av. J.-C. à 2024.</p>
+    <p>Sa cohérence vient de sa méthode de construction : 508 cartes dessinées à la main, chacune
+    copiée de la précédente puis modifiée pour refléter les changements documentés, avant conversion
+    automatique en polygones et relecture par des historiens. Il n'y a donc pas de rupture de style
+    ou de granularité d'une époque à l'autre.</p>
+    <p>Chaque entité porte une plage d'années, un lien Wikipédia et un identifiant Wikidata : la
+    carte peut donc être interrogée à l'année exacte, pas seulement à des dates de relevé.</p>
+    <p class="kv">Licence CC BY 4.0 · doi.org/10.5281/zenodo.14714684</p>
+  </div>
+
+  <div class="card h">
+    <h5>historical-basemaps — États et aires culturelles</h5>
+    <p>Collection curatée depuis 2018 par <strong>André Ourednik</strong>, géographe. 53 relevés
+    de 123 000 av. J.-C. à 2010. Son intérêt : il couvre le monde entier, y compris les sociétés
+    sans État, là où Cliopatria laisse du vide.</p>
+    <p>Son défaut est structurel. C'est un assemblage de sources hétérogènes, dont le socle
+    provient de fichiers publiés au début des années 2000 par des lycéens participant au concours
+    ThinkQuest, aujourd'hui accessibles seulement via la Wayback Machine. Les champs résiduels
+    trahissent les couches successives, et la continuité des noms entre relevés voisins tombe à
+    36 % entre 700 et 800, 44 % entre 1400 et 1492, 32 % entre 1815 et 1880 — contre 85 à 95 %
+    ailleurs. L'indicateur de précision des frontières bascule d'un coup en 1650, non par jugement
+    historiographique mais par changement de source.</p>
+    <p>À utiliser comme un fond d'ambiance, pas comme une référence.</p>
+    <p class="kv">Licence GPL-3.0 · github.com/aourednik/historical-basemaps</p>
+  </div>
+
+  <h3>Entités ou rattachements</h3>
+  <p>Les deux jeux distinguent le territoire local de l'ensemble politique auquel il appartient,
+  dans des champs différents : <code>SUBJECTO</code> pour historical-basemaps,
+  <code>MemberOf</code> pour Cliopatria.</p>
+  <ul>
+    <li><strong>Entités</strong> — chaque territoire est colorié par son nom propre. En 1279 la
+    France féodale se fragmente en duchés et comtés ; en 1900 l'Inde apparaît comme
+    <em>British Raj</em>.</li>
+    <li><strong>Rattachements</strong> — chaque territoire prend la couleur de l'ensemble dont il
+    relève : suzerain féodal ou métropole coloniale. Les duchés se fondent dans le royaume de
+    France, le <em>British Raj</em> et l'Afrique britannique dans l'Empire britannique.</li>
+  </ul>
+  <p>Le rattachement n'est renseigné que pour une partie des entités (1 734 géométries dans
+  Cliopatria, 36 ensembles distincts). Les autres gardent leur nom propre dans les deux modes.</p>
+
+  <h3>Pourquoi certaines régions sont vides</h3>
+  <p>C'est la question qui revient le plus souvent, et la réponse n'est pas « données
+  manquantes ».</p>
+  <p>Cliopatria ne cartographie que les <strong>polités attestées</strong> : des entités dotées
+  d'une autorité centrale documentée, au-dessus de seuils de superficie et de durée, et appuyées
+  sur une trace écrite ou archéologique. Les sociétés qui n'étaient pas organisées en États —
+  confédérations, chefferies, peuples nomades, réseaux de villages — n'entrent pas dans ce
+  périmètre.</p>
+  <p>Conséquence mesurable : la couche Cliopatria couvre 8 % des terres émergées en 323 av. J.-C.,
+  22 % en l'an 1000, 31 % en 1279, 46 % en 1700, puis 90 % en 1900. <strong>Le vide de l'Afrique
+  subsaharienne avant la colonisation, des Amériques avant 1500 ou de l'Australie ne signifie pas
+  que ces terres étaient inhabitées ou sans organisation politique.</strong> Il signifie que leurs
+  formes d'organisation ne correspondent pas au critère d'État retenu, ou qu'elles n'ont pas laissé
+  les sources écrites qu'exige ce critère.</p>
+  <p>La montée brutale de la couverture après 1880 ne mesure d'ailleurs pas l'apparition d'États
+  là où il n'y en avait pas : elle mesure l'expansion coloniale européenne et la généralisation
+  d'un modèle d'État territorial dont les archives sont, elles, abondantes.</p>
+  <p>Activez la couche historical-basemaps pour voir ces zones se remplir d'aires culturelles. Mais
+  gardez en tête que ces deux couches ne mesurent pas la même chose : l'une des États, l'autre des
+  peuples et des régions. Elles ne sont pas comparables terme à terme.</p>
+
+  <h3>Limites</h3>
+  <ul>
+    <li><strong>La frontière linéaire est un anachronisme.</strong> Avant le milieu du XVII<sup>e</sup>
+    siècle, la souveraineté se mesurait en allégeances, en tributs et en zones d'influence
+    dégradées, pas en lignes continues sur un plan. Toute carte de ce type impose une géométrie
+    moderne à des situations qui n'en avaient pas.</li>
+    <li><strong>L'incertitude n'est pas représentée.</strong> Un tracé du III<sup>e</sup> siècle et
+    un tracé de 1950 sont dessinés avec le même trait net, alors que le premier est une hypothèse
+    et le second un fait administratif.</li>
+    <li><strong>Résolution spatiale.</strong> Cliopatria est dérivé d'images matricielles : les
+    polygones ne s'alignent pas toujours sur les côtes réelles, et les très petits territoires
+    disparaissent.</li>
+    <li><strong>Les instantanés de historical-basemaps sont figés.</strong> Le curseur indique
+    toujours le relevé effectivement affiché ; entre deux relevés, rien n'est interpolé.</li>
+    <li><strong>Les superpositions sont réelles.</strong> Certaines entités se chevauchent dans les
+    données sources, parce que les aires de civilisation se chevauchaient effectivement. Ce n'est
+    pas un défaut de rendu.</li>
+    <li><strong>Une seule version de l'histoire.</strong> Les auteurs de Cliopatria le disent
+    eux-mêmes : leurs cartes reflètent une lecture parmi d'autres, et les désaccords entre
+    historiens sur les noms, les durées et les territoires sont la norme.</li>
+  </ul>
+
+  <h3>Traitements appliqués aux données</h3>
+  <p>Les deux jeux ont été modifiés pour tenir dans un navigateur. Ces modifications sont
+  déclaratives au titre des licences.</p>
+  <table>
+    <tr><th>Traitement</th><th>Détail</th></tr>
+    <tr><td>Simplification</td><td>Douglas-Peucker : 5 % des sommets conservés pour Cliopatria,
+      8 % pour historical-basemaps</td></tr>
+    <tr><td>Quantification</td><td>Conversion en TopoJSON, arcs partagés, grille d'environ
+      0,03 à 0,06°</td></tr>
+    <tr><td>Réorientation</td><td>18 polygones dont les anneaux étaient inversés, ce qui les faisait
+      couvrir le globe entier au rendu sphérique</td></tr>
+    <tr><td>Suppression</td><td>1 polygone auto-sécant rendu irrécupérable par la simplification
+      (sans nom, relevé de 1100)</td></tr>
+    <tr><td>Dédoublonnage</td><td>Fusion des enregistrements Cliopatria à géométrie identique et
+      plages d'années contiguës</td></tr>
+    <tr><td>Nettoyage</td><td>Normalisation du champ MemberOf (valeurs multiples, parenthèses)</td></tr>
+  </table>
+  <p>Aucune frontière n'a été redessinée, ajoutée ou déplacée. Les fichiers d'origine restent la
+  référence.</p>
+
+  <h3>Utilisation de l'intelligence artificielle</h3>
+  <p>Ce site a été développé avec l'assistance d'un modèle de langage
+  (Claude Opus 5, Anthropic) : code du front-end, scripts de traitement
+  des données et rédaction de cette page.</p>
+  <p>Les données historiques elles-mêmes n'ont pas été générées ni
+  modifiées par l'IA. Les transformations décrites plus haut ont été
+  réalisées par des outils de géotraitement déterministes
+  (<a href="https://mapshaper.org" target="_blank" rel="noopener">mapshaper</a>,
+  algorithme de Douglas-Peucker) : aucune frontière n'a été inventée,
+  déplacée ou complétée.</p>
+
+  <h3>La projection Equal Earth</h3>
+  <p>Aplatir une sphère sur un plan déforme forcément quelque chose : les surfaces, les formes, les
+  angles ou les distances. Aucune projection ne préserve tout. Le choix consiste donc à décider ce
+  qu'on accepte de sacrifier.</p>
+  <p>Cette carte utilise <strong>Equal Earth</strong>, créée en 2018 par Bojan Šavrič, Tom Patterson
+  et Bernhard Jenny. C'est une projection <strong>équivalente</strong> : les surfaces relatives sont
+  exactes. Deux territoires qui occupent la même aire sur la carte occupent la même aire sur Terre.</p>
+  <p>Ce choix n'est pas décoratif ici. Tout l'intérêt d'un atlas d'empires est de pouvoir comparer
+  des étendues — l'empire mongol face à l'empire britannique, l'empire romain face à la dynastie
+  Han. Sur une projection non équivalente, ces comparaisons seraient fausses, et les pourcentages
+  de surface affichés dans le panneau latéral n'auraient aucun sens. Le prix payé : les formes sont
+  légèrement étirées, surtout aux hautes latitudes.</p>
+
+  <h4>Pourquoi cette projection est défendue politiquement</h4>
+  <p>La projection la plus répandue reste celle de <strong>Mercator</strong>, conçue en 1569 pour la
+  navigation maritime : elle conserve les angles, ce qui permet de tracer un cap en ligne droite.
+  Sa contrepartie est une distorsion massive des surfaces vers les pôles. Sur une carte Mercator,
+  le Groenland paraît aussi grand que l'Afrique. En réalité, quatorze Groenland tiendraient dans le
+  continent africain.</p>
+  <p>En avril 2025, les organisations <strong>Africa No Filter</strong> et <strong>Speak Up
+  Africa</strong> ont lancé la campagne <strong>#CorrectTheMap</strong>, qui demande aux écoles puis
+  aux institutions internationales d'abandonner Mercator au profit d'Equal Earth. En août 2025,
+  l'<strong>Union africaine</strong>, qui représente 55 États, a officiellement soutenu la campagne.
+  Ses porteurs avancent que la sous-représentation de l'Afrique influence la manière dont le
+  continent est perçu, y compris par les enfants qui rencontrent ces cartes à l'école, et
+  travaillent à faire d'Equal Earth le standard des programmes scolaires africains. La campagne
+  s'adresse aussi à l'ONU et à la Banque mondiale — cette dernière indique déjà utiliser
+  Winkel-Tripel ou Equal Earth pour ses cartes statiques et retirer progressivement Mercator de ses
+  cartes en ligne.</p>
+  <p>Le débat n'est pas unanime. Ses contradicteurs rappellent que toute projection déforme quelque
+  chose, que Mercator conserve une utilité réelle en navigation et en cartographie web, et qu'en
+  faire un symbole colonial revient à charger un outil technique d'une intention qu'il n'avait pas.
+  Le choix d'Equal Earth pour cette carte reste avant tout technique : quand on compare des
+  empires, il faut des surfaces justes.</p>
+
+  <h3>Fond de carte et outils</h3>
+  <p>Le fond de continents provient de <strong>Natural Earth</strong> (domaine public, échelle
+  1:110 m) et représente les côtes actuelles, pas celles de l'époque affichée. Rendu avec
+  <strong>D3</strong> et <strong>TopoJSON</strong>.</p>
+
+  <h3>Crédits</h3>
+  <div class="kv" style="line-height:2.1">
+    Cliopatria — Seshat Global History Databank — CC BY 4.0 — modifié<br>
+    historical-basemaps — André Ourednik et contributeurs — GPL-3.0 — modifié<br>
+    Natural Earth — domaine public<br>
+    D3 (ISC) · TopoJSON (BSD) · IBM Plex &amp; Space Grotesk (SIL OFL 1.1)
+  </div>
+
+  <div class="abfoot">
+    Signalement d'erreurs et contact :<br>
+    <a href="https://github.com/gwafflar" target="_blank" rel="noopener">github.com/@g10m</a>
+  </div>
+ </div>
+</div>
+
+<script>
+const DATA={clio:"data/cliopatria.v1.topo.json",
+            hb:"data/historical-basemaps.v1.topo.json",
+            land:"data/land-110m.v1.json"};
+/* Annees de releve de historical-basemaps, en dur : l'echelle du curseur doit etre
+   stable des le premier rendu, avant meme que cette couche soit telechargee. */
+const HB_YEARS=[-5000, -4000, -3000, -2000, -1500, -1000, -700, -500, -400, -323, -300, -200, -100, -1, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1279, 1300, 1400, 1492, 1500, 1530, 1600, 1650, 1700, 1715, 1783, 1800, 1815, 1880, 1900, 1914, 1920, 1930, 1938, 1945, 1960, 1994, 2000, 2010];
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error(u+" -> "+r.status);return r.json();}
+
+const PIGMENTS=["#C4443B","#3E8E7E","#D19B2A","#4A5C9B","#A84B6B","#B07A3E","#6E7F3A","#2F6D8C",
+  "#7A4E86","#57806B","#B03A55","#C9A227","#5C6E9E","#8A6236","#6FA08C","#8C6FA0"];
+const hue=s=>{let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return PIGMENTS[h%PIGMENTS.length];};
+
+let HB,CLIO,LAND,YEARS,HBYEARS,CLIOYEARS;
+let mode="s",year=1279,playing=false,raf=null;
+const on={clio:true,hb:false};
+const isMobile=()=>window.innerWidth<=820;
+
+const fmt=y=>y<0?Math.abs(y).toLocaleString("fr-FR")+" av. J.-C.":y.toLocaleString("fr-FR");
+const rev=r=>r.slice().reverse();
+function rewind(f){const g=f.geometry;if(!g)return;
+  if(g.type==="Polygon")g.coordinates=g.coordinates.map(rev);
+  else if(g.type==="MultiPolygon")g.coordinates=g.coordinates.map(p=>p.map(rev));}
+
+const hbCache=new Map();
+function hbFeatures(snapYear){
+  if(!HB) return [];
+  if(hbCache.has(snapYear)) return hbCache.get(snapYear);
+  const t=HB[snapYear], fc=topojson.feature(t,t.objects.w);
+  for(const i of t.flip||[]) rewind(fc.features[i]);
+  const drop=new Set(t.drop||[]);
+  const out=fc.features.filter((_,i)=>!drop.has(i)).map(f=>(f.src="hb",f));
+  hbCache.set(snapYear,out); return out;
+}
+/* Cliopatria ne change qu'aux 508 annees de rupture : on y aligne la requete
+   (verifie equivalent a la requete exacte sur 775 annees echantillonnees),
+   et on ne decode que les entites vivantes cette annee-la. */
+function clioSnap(y){
+  if(y<=CLIOYEARS[0]) return CLIOYEARS[0];
+  let lo=0,hi=CLIOYEARS.length-1;
+  while(hi-lo>1){const m=(lo+hi)>>1; if(CLIOYEARS[m]<=y) lo=m; else hi=m;}
+  return CLIOYEARS[hi]<=y?CLIOYEARS[hi]:CLIOYEARS[lo];
+}
+const clioCache=new Map();
+function clioFeatures(yr){
+  const y=clioSnap(yr);
+  if(clioCache.has(y)) return clioCache.get(y);
+  const g=CLIO.objects.w.geometries.filter(g=>g.properties.a<=y&&y<=g.properties.b);
+  const fc=topojson.feature(CLIO,{type:"GeometryCollection",geometries:g});
+  const out=fc.features.map(f=>(f.src="clio",f));
+  for(const f of out) if(d3.geoArea(f)>2*Math.PI) rewind(f);
+  clioCache.set(y,out);
+  if(clioCache.size>60) clioCache.delete(clioCache.keys().next().value);
+  return out;
+}
+const label=f=>{const p=f.properties||{};return mode==="s"?(p.s||p.n):(p.n||p.s);};
+const nearestHB=y=>HBYEARS.reduce((a,b)=>Math.abs(b-y)<Math.abs(a-y)?b:a);
+
+let posOf,yearAt;
+function buildScale(){
+  const n=YEARS.length;
+  posOf=y=>{if(y<=YEARS[0])return 0; if(y>=YEARS[n-1])return 1;
+    let lo=0,hi=n-1;
+    while(hi-lo>1){const m=(lo+hi)>>1; if(YEARS[m]<=y) lo=m; else hi=m;}
+    return (lo+(y-YEARS[lo])/(YEARS[lo+1]-YEARS[lo]))/(n-1);};
+  yearAt=p=>{p=Math.max(0,Math.min(1,p)); const f=p*(n-1), i=Math.min(n-2,Math.floor(f));
+    return Math.round(YEARS[i]+(f-i)*(YEARS[i+1]-YEARS[i]));};
+}
+
+/* ---- carte ---- */
+const svg=d3.select("#map"), gRoot=svg.append("g"),
+      gBase=gRoot.append("g"), gHb=gRoot.append("g"), gClio=gRoot.append("g"), gCoast=gRoot.append("g");
+const proj=d3.geoEqualEarth(), path=d3.geoPath(proj);
+const tip=d3.select("#tip");
+let W=0,H=0,k=1;
+
+function resize(){
+  const n=document.querySelector(".stage").getBoundingClientRect();
+  W=n.width-(isMobile()?0:250); H=n.height;
+  svg.attr("width",W).attr("height",H);
+  proj.fitExtent([[8,8],[W-8,H-8]],{type:"Sphere"});
+  gBase.selectAll("*").remove(); gCoast.selectAll("*").remove();
+  gBase.append("path").datum({type:"Sphere"}).attr("class","sphere").attr("d",path);
+  gBase.append("path").datum(d3.geoGraticule10()).attr("class","grat").attr("d",path);
+  gBase.append("path").datum(LAND).attr("class","land").attr("d",path);
+  gCoast.append("path").datum(LAND).attr("class","coast").attr("d",path);
+  draw(true);
+}
+
+function bind(g,feats,opacity){
+  g.selectAll("path").data(feats,(d,i)=>i).join("path")
+    .attr("class","poly")
+    .attr("fill",d=>{const nm=label(d);return nm?hue(nm):"none";})
+    .attr("fill-opacity",opacity)
+    .attr("stroke-width",.4/Math.sqrt(k))
+    .attr("stroke-opacity",opacity<.5?0:1)
+    .attr("d",path)
+    .on("pointerenter",(e,d)=>{
+      if(e.pointerType==="touch") return;
+      const nm=label(d); if(!nm) return;
+      d3.selectAll(".poly").classed("faded",o=>label(o)!==nm);
+      const p=d.properties||{};
+      tip.style("opacity",1).html("<b>"+nm+"</b>"+
+        (p.n&&p.s&&p.n!==p.s?"<i>"+(mode==="s"?p.n:"rattaché à "+p.s)+"</i>":"")+
+        "<span class='src' style='color:"+(d.src==="clio"?"#47B39C":"#C98F4B")+"'>"+
+        (d.src==="clio"?"Cliopatria":"historical-basemaps")+"</span>");
+    })
+    .on("pointermove",e=>{
+      if(e.pointerType==="touch") return;
+      const r=document.querySelector(".stage").getBoundingClientRect();
+      tip.style("left",Math.min(e.clientX-r.left+14,W-244)+"px")
+         .style("top",Math.max(e.clientY-r.top-10,8)+"px");
+    })
+    .on("pointerleave",()=>{d3.selectAll(".poly").classed("faded",false);tip.style("opacity",0);});
+}
+
+let lastKey=null;
+function draw(force){
+  const snap=nearestHB(year), cs=clioSnap(year);
+  const key=cs+"|"+snap+"|"+mode+"|"+on.clio+on.hb+"|"+W+"x"+H;
+  if(key===lastKey&&!force) return;
+  lastKey=key;
+
+  const both=on.clio&&on.hb;
+  const hbF=on.hb?hbFeatures(snap):[];
+  const clioF=on.clio?clioFeatures(year):[];
+  bind(gHb,hbF,both?.3:.8);
+  bind(gClio,clioF,.82);
+
+  const src=[];
+  if(on.clio) src.push("<span class='c'>Cliopatria</span> · "+clioF.length+" polités · année exacte");
+  if(on.hb)   src.push("<span class='h'>historical-basemaps</span> · relevé "+fmt(snap)+" · "+hbF.length+" polygones");
+  document.getElementById("source").innerHTML=src.join("<br>")||"aucune couche affichée";
+
+  roster([...clioF,...hbF]);
+  d3.selectAll("#ticks .tick.c").classed("off",!on.clio);
+  d3.selectAll("#ticks .tick.h").classed("off",!on.hb);
+}
+
+function roster(feats){
+  const by=new Map();
+  for(const f of feats){const nm=label(f); if(!nm) continue;
+    if(!by.has(nm)) by.set(nm,{a:0,src:f.src});
+    by.get(nm).a+=d3.geoArea(f);}
+  const top=[...by].sort((a,b)=>b[1].a-a[1].a).slice(0,16);
+  const empty=document.getElementById("rempty");
+  if(!top.length){
+    empty.hidden=false;
+    empty.textContent=(on.clio||on.hb)
+      ? "Aucune entité à cette date dans les couches actives."
+      : "Cochez une couche pour afficher des territoires.";
+  } else empty.hidden=true;
+  d3.select("#rlist").selectAll("div.row").data(top,d=>d[0]).join(
+    en=>{const r=en.append("div").attr("class","row");
+      r.append("i").attr("class","chip"); r.append("span"); r.append("em"); return r;})
+    .call(s=>{
+      s.select(".chip").style("background",d=>hue(d[0]));
+      s.select("span").text(d=>d[0]).attr("title",d=>d[0]+" — "+(d[1].src==="clio"?"Cliopatria":"historical-basemaps"));
+      s.select("em").text(d=>(d[1].a/(4*Math.PI)*100).toFixed(1)+"%");
+    })
+    .on("pointerenter",(e,d)=>d3.selectAll(".poly").classed("faded",o=>label(o)!==d[0]))
+    .on("pointerleave",()=>d3.selectAll(".poly").classed("faded",false));
+}
+
+svg.call(d3.zoom().scaleExtent([1,12]).on("zoom",e=>{
+  k=e.transform.k;
+  gRoot.attr("transform",e.transform);
+  d3.selectAll(".poly").attr("stroke-width",.4/Math.sqrt(k));
+  gCoast.select("path").attr("stroke-width",.45/Math.sqrt(k));
+}));
+
+/* ---- curseur ---- */
+const track=document.getElementById("track"), head=document.getElementById("head");
+function setYear(y,skipDraw){
+  year=Math.max(YEARS[0],Math.min(YEARS[YEARS.length-1],Math.round(y)));
+  head.style.left=(posOf(year)*100)+"%";
+  document.getElementById("year").innerHTML=
+    year<0?Math.abs(year).toLocaleString("fr-FR")+"<small>AV. J.-C.</small>":year.toLocaleString("fr-FR");
+  track.setAttribute("aria-valuenow",year);
+  track.setAttribute("aria-valuetext",fmt(year));
+  if(!skipDraw) draw();
+}
+function fromEvent(e){const r=track.getBoundingClientRect();setYear(yearAt((e.clientX-r.left)/r.width));}
+track.addEventListener("pointerdown",e=>{track.setPointerCapture(e.pointerId);fromEvent(e);stop();});
+track.addEventListener("pointermove",e=>{if(e.buttons)fromEvent(e);});
+track.addEventListener("keydown",e=>{
+  if(e.key==="ArrowRight"||e.key==="ArrowLeft"){
+    const d=e.key==="ArrowRight"?1:-1;
+    let i=YEARS.findIndex(v=>v>=year); if(i<0)i=YEARS.length-1;
+    if(d>0&&YEARS[i]<=year)i++; if(d<0&&YEARS[i]>=year)i--;
+    setYear(YEARS[Math.max(0,Math.min(YEARS.length-1,i))]); e.preventDefault(); stop();}
+});
+
+const play=document.getElementById("play");
+function stop(){playing=false;play.textContent="Parcourir";cancelAnimationFrame(raf);}
+play.onclick=()=>{
+  if(playing) return stop();
+  playing=true; play.textContent="Arrêter";
+  if(year>=YEARS[YEARS.length-1]) setYear(-3000);
+  let last=performance.now(), p=posOf(year);
+  (function loop(t){
+    if(!playing) return;
+    p+=(t-last)/38000; last=t;
+    if(p>=1){setYear(YEARS[YEARS.length-1]);return stop();}
+    setYear(yearAt(p));
+    raf=requestAnimationFrame(loop);
+  })(performance.now());
+};
+
+/* ---- coloriage ---- */
+const HINTS={n:"Chaque territoire porte son nom propre.",
+             s:"Chaque territoire prend la couleur de l'ensemble dont il relève : suzerain féodal ou métropole coloniale."};
+function setMode(m){
+  mode=m;
+  document.getElementById("mN").setAttribute("aria-pressed",m==="n");
+  document.getElementById("mS").setAttribute("aria-pressed",m==="s");
+  document.getElementById("modeHint").textContent=HINTS[m];
+  draw(true);
+}
+document.getElementById("mN").onclick=()=>setMode("n");
+document.getElementById("mS").onclick=()=>setMode("s");
+document.getElementById("cbClio").onchange=e=>{on.clio=e.target.checked;draw(true);};
+const cbHb=document.getElementById("cbHb"), hbRes=document.querySelector("#L-hb .res");
+const HB_RES=hbRes.textContent;
+let hbLoading=null;
+cbHb.onchange=async e=>{
+  on.hb=e.target.checked;
+  draw(true);
+  if(on.hb&&!HB){
+    hbRes.textContent="téléchargement…";
+    hbLoading=hbLoading||getJSON(DATA.hb);
+    try{ HB=await hbLoading; hbRes.textContent=HB_RES; draw(true); }
+    catch(err){ hbRes.textContent="échec du chargement"; console.error(err); }
+  }
+};
+
+/* ---- panneau mobile ---- */
+const panel=document.getElementById("panel"), scrim=document.getElementById("scrim"),
+      btnLayers=document.getElementById("btnLayers");
+function setPanel(open){
+  panel.classList.toggle("open",open);
+  scrim.classList.toggle("on",open);
+  btnLayers.setAttribute("aria-expanded",open);
+}
+btnLayers.onclick=()=>setPanel(!panel.classList.contains("open"));
+scrim.onclick=()=>setPanel(false);
+document.getElementById("grip").onclick=()=>setPanel(false);
+document.getElementById("grip").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){setPanel(false);e.preventDefault();}};
+
+/* ---- a propos ---- */
+const about=document.getElementById("about");
+function setAbout(open){
+  about.classList.toggle("on",open);
+  if(open){about.scrollTop=0;stop();}
+  document.getElementById("btnAbout").setAttribute("aria-expanded",open);
+}
+document.getElementById("btnAbout").onclick=()=>setAbout(true);
+document.getElementById("btnClose").onclick=()=>setAbout(false);
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape") return;
+  if(about.classList.contains("on")) setAbout(false);
+  else if(panel.classList.contains("open")) setPanel(false);
+});
+
+function buildTicks(){
+  const t=d3.select("#ticks");
+  t.selectAll("i.tick.c").data(CLIOYEARS).join("i").attr("class","tick c")
+    .style("left",d=>(posOf(d)*100)+"%").attr("title",fmt);
+  t.selectAll("i.tick.h").data(HBYEARS).join("i").attr("class","tick h off")
+    .style("left",d=>(posOf(d)*100)+"%").attr("title",fmt);
+  const marks=[[-3000,"−3000"],[-500,"−500"],[1,"an 1"],[1000,"1000"],[1500,"1500"],[1800,"1800"],[1945,"1945"],[2024,"2024"]];
+  d3.select("#eras").selectAll("span").data(marks).join("span")
+    .attr("class","era").style("left",d=>(posOf(d[0])*100)+"%").text(d=>d[1]);
+}
+
+(async()=>{
+  try{
+    const [clio,land]=await Promise.all([getJSON(DATA.clio),getJSON(DATA.land)]);
+    CLIO=clio; LAND=topojson.feature(land,land.objects.land);
+    HBYEARS=HB_YEARS;
+    CLIOYEARS=CLIO.years.slice().sort((a,b)=>a-b);
+    YEARS=[...new Set([...HBYEARS,...CLIOYEARS])].sort((a,b)=>a-b);
+    buildScale(); buildTicks(); setMode("s");
+    document.getElementById("boot").remove();
+    let mob=isMobile();
+    window.addEventListener("resize",()=>{
+      if(isMobile()!==mob){mob=isMobile(); if(!mob) setPanel(false);}
+      lastKey=null;resize();
+    });
+    setYear(1279,true); resize();
+  }catch(err){
+    document.getElementById("boot").textContent=
+      "Impossible de charger les données de la carte. Rechargez la page ; si le problème persiste, signalez-le sur GitHub.";
+    console.error(err);
+  }
+})();
+</script>
+</body>
+</html>
